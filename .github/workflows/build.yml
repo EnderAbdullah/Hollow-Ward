@@ -1,0 +1,92 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Accept preinstalled Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name "sdkmanager" | head -n 1)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Locate or extract project root
+        id: locate
+        run: |
+          PKG_PATH=$(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+          if [ -z "$PKG_PATH" ]; then
+            ZIP_PATH=$(find . -maxdepth 2 -name "game-src.zip" | head -n 1)
+            if [ -n "$ZIP_PATH" ]; then
+              unzip -o -q "$ZIP_PATH" -d "$(dirname "$ZIP_PATH")"
+              PKG_PATH=$(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+            fi
+          fi
+          if [ -z "$PKG_PATH" ]; then
+            echo "ERROR: package.json was not found in this repository. Please upload all files from game-src.zip (including package.json, index.html, capacitor.config.json, and src/)."
+            ls -la
+            exit 1
+          fi
+          APP_DIR=$(dirname "$PKG_PATH")
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+          echo "Found package.json in: $APP_DIR"
+
+      - name: Install dependencies and build web bundle
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm install
+          npm run build
+
+      - name: Initialize Capacitor Android project
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm install --no-save @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/android@^6.2.0
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure Android 6+ (API 23) compatibility
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          echo "sdk.dir=${ANDROID_HOME:-/usr/local/lib/android/sdk}" > android/local.properties
+          if [ -f "android/variables.gradle" ]; then
+            sed -i 's/minSdkVersion = [0-9]*/minSdkVersion = 23/' android/variables.gradle
+          fi
+
+      - name: Build Debug APK
+        working-directory: ${{ env.APP_DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hollow-ward-apk
+          path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
