@@ -38,26 +38,32 @@ jobs:
       - name: Locate or extract project root
         id: locate
         run: |
-          PKG_PATH=$(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
-          if [ -z "$PKG_PATH" ]; then
-            ZIP_PATH=$(find . -maxdepth 2 -name "game-src.zip" | head -n 1)
-            if [ -n "$ZIP_PATH" ]; then
-              unzip -o -q "$ZIP_PATH" -d "$(dirname "$ZIP_PATH")"
-              PKG_PATH=$(find . -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+          ZIP_PATH=$(find . -maxdepth 2 -name "game-src.zip" -not -path "*/node_modules/*" | head -n 1)
+          if [ -n "$ZIP_PATH" ]; then
+            APP_DIR="$RUNNER_TEMP/hollow-ward-src"
+            mkdir -p "$APP_DIR"
+            unzip -o -q "$ZIP_PATH" -d "$APP_DIR"
+            if [ ! -f "$APP_DIR/package.json" ] || [ ! -f "$APP_DIR/index.html" ]; then
+              echo "ERROR: game-src.zip must contain package.json and index.html at its root."
+              find "$APP_DIR" -maxdepth 3 -type f | sort | head -n 100
+              exit 1
             fi
+          else
+            PKG_PATH=$(find . -maxdepth 4 -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+            if [ -z "$PKG_PATH" ]; then
+              echo "ERROR: package.json was not found in the repository or game-src.zip."
+              ls -la
+              exit 1
+            fi
+            APP_DIR=$(dirname "$PKG_PATH")
           fi
-          if [ -z "$PKG_PATH" ]; then
-            echo "ERROR: package.json was not found in this repository. Please upload all files from game-src.zip (including package.json, index.html, capacitor.config.json, and src/)."
-            ls -la
-            exit 1
-          fi
-          APP_DIR=$(dirname "$PKG_PATH")
           echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
-          echo "Found package.json in: $APP_DIR"
+          echo "Found project root: $APP_DIR"
 
       - name: Install dependencies and build web bundle
         working-directory: ${{ env.APP_DIR }}
         run: |
+          npm pkg set 'devDependencies.esbuild=^0.28.0'
           npm install
           npm run build
 
